@@ -4,8 +4,7 @@
 BTC, ETH, SOL, Pump.fun (PUMP), Hyperliquid (HYPE), Fartcoin.
 
 Uses CoinGecko public /coins/markets. No API key required for light use.
-Market caps span many orders of magnitude, so the chart uses a log scale.
-Coins are ordered by market cap (highest first).
+Coins are ordered by market cap (highest first). Chart uses a linear scale.
 """
 
 from __future__ import annotations
@@ -112,22 +111,27 @@ def plot_mcaps(df: pd.DataFrame) -> None:
     plot_df = df.iloc[::-1]
     fig, ax = plt.subplots(figsize=(10, 6), dpi=120)
     bars = ax.barh(plot_df["label"], plot_df["market_cap"], color="#4d4d4d")
-    ax.set_xscale("log")
-    ax.set_xlabel("Market Cap (USD, log scale)")
+    ax.set_xlabel("Market Cap (USD)")
     ax.set_title("Market Cap Comparison (ordered by market cap)")
-    ax.grid(True, axis="x", which="both", alpha=0.3)
+    ax.grid(True, axis="x", alpha=0.3)
 
-    # Annotate with formatted mcap
+    # Annotate with formatted mcap (offset a bit so labels sit outside small bars)
+    max_mcap = plot_df["market_cap"].max()
+    offset = max_mcap * 0.01 if pd.notna(max_mcap) else 0
     for bar, val in zip(bars, plot_df["market_cap"]):
         if pd.notna(val):
             ax.text(
-                val * 1.05,
+                val + offset,
                 bar.get_y() + bar.get_height() / 2,
                 format_mcap(val),
                 va="center",
                 ha="left",
                 fontsize=9,
             )
+
+    # Give a little headroom for the longest label
+    if pd.notna(max_mcap):
+        ax.set_xlim(0, max_mcap * 1.15)
 
     fig.tight_layout()
     print("Opening chart...")
