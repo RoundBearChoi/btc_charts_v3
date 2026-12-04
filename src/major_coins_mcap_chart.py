@@ -5,6 +5,7 @@ BTC, ETH, SOL, Pump.fun (PUMP), Hyperliquid (HYPE), Fartcoin.
 
 Uses CoinGecko public /coins/markets. No API key required for light use.
 Market caps span many orders of magnitude, so the chart uses a log scale.
+Coins are ordered by market cap (highest first).
 """
 
 from __future__ import annotations
@@ -25,19 +26,19 @@ import requests
 
 CG_MARKETS = "https://api.coingecko.com/api/v3/coins/markets"
 
-# CoinGecko ids in preferred display order
-COINS = [
-    ("bitcoin", "BTC"),
-    ("ethereum", "ETH"),
-    ("solana", "SOL"),
-    ("pump-fun", "PUMP"),
-    ("hyperliquid", "HYPE"),
-    ("fartcoin", "FARTCOIN"),
-]
+# CoinGecko id -> short label
+COINS = {
+    "bitcoin": "BTC",
+    "ethereum": "ETH",
+    "solana": "SOL",
+    "pump-fun": "PUMP",
+    "hyperliquid": "HYPE",
+    "fartcoin": "FARTCOIN",
+}
 
 
 def fetch_markets() -> pd.DataFrame:
-    ids = ",".join(cid for cid, _ in COINS)
+    ids = ",".join(COINS.keys())
     params = {
         "vs_currency": "usd",
         "ids": ids,
@@ -55,12 +56,9 @@ def fetch_markets() -> pd.DataFrame:
         raise SystemExit("No data returned")
 
     df = pd.DataFrame(data)
-    # Restore preferred order and add short labels
-    id_to_label = dict(COINS)
-    df["label"] = df["id"].map(id_to_label)
-    order = [label for _, label in COINS]
-    df["sort_key"] = df["label"].apply(lambda x: order.index(x) if x in order else 999)
-    df = df.sort_values("sort_key").drop(columns=["sort_key"]).reset_index(drop=True)
+    df["label"] = df["id"].map(COINS)
+    # Ensure sorted by market cap descending (API already does this, but be explicit)
+    df = df.sort_values("market_cap", ascending=False).reset_index(drop=True)
     return df
 
 
@@ -92,12 +90,13 @@ def format_price(v: float) -> str:
 
 def print_table(df: pd.DataFrame) -> None:
     print()
-    print(f"{'Coin':<12} {'Name':<20} {'Price':>14} {'MCap':>14} {'24h%':>8}")
-    print("-" * 72)
-    for _, row in df.iterrows():
+    print(f"{'Rank':<5} {'Coin':<12} {'Name':<20} {'Price':>14} {'MCap':>14} {'24h%':>8}")
+    print("-" * 78)
+    for i, (_, row) in enumerate(df.iterrows(), 1):
         chg = row.get("price_change_percentage_24h")
         chg_str = f"{chg:+.1f}%" if pd.notna(chg) else "n/a"
         print(
+            f"{i:<5} "
             f"{str(row['label']):<12} "
             f"{str(row['name'])[:19]:<20} "
             f"{format_price(row['current_price']):>14} "
@@ -115,7 +114,7 @@ def plot_mcaps(df: pd.DataFrame) -> None:
     bars = ax.barh(plot_df["label"], plot_df["market_cap"], color="#4d4d4d")
     ax.set_xscale("log")
     ax.set_xlabel("Market Cap (USD, log scale)")
-    ax.set_title("Market Cap Comparison\nBTC · ETH · SOL · PUMP · HYPE · FARTCOIN")
+    ax.set_title("Market Cap Comparison (ordered by market cap)")
     ax.grid(True, axis="x", which="both", alpha=0.3)
 
     # Annotate with formatted mcap
