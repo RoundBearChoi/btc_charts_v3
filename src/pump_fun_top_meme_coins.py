@@ -12,6 +12,13 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 
+import matplotlib
+
+try:
+    matplotlib.use("TkAgg")
+except Exception:
+    pass
+
 import matplotlib.pyplot as plt
 import pandas as pd
 import requests
@@ -94,7 +101,7 @@ def print_table(df: pd.DataFrame) -> None:
           f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
 
 
-def plot_top(df: pd.DataFrame, outfile: str, top_n: int = 20) -> None:
+def plot_top(df: pd.DataFrame, top_n: int = 20) -> None:
     plot_df = df.head(top_n).iloc[::-1]  # highest at top
     fig, ax = plt.subplots(figsize=(10, 8), dpi=120)
     ax.barh(plot_df["name"], plot_df["market_cap"] / 1e6, color="#4d4d4d")
@@ -102,16 +109,16 @@ def plot_top(df: pd.DataFrame, outfile: str, top_n: int = 20) -> None:
     ax.set_title(f"Top {top_n} Pump.fun Ecosystem coins by Market Cap")
     ax.grid(True, axis="x", alpha=0.3)
     fig.tight_layout()
-    fig.savefig(outfile, dpi=140, bbox_inches="tight", facecolor="white")
+    print(f"Opening chart for top {top_n}...")
+    plt.show(block=True)
     plt.close(fig)
-    print(f"Saved chart: {outfile}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Top Pump.fun coins by market cap")
     parser.add_argument("--n", type=int, default=50, help="Number of coins (default 50)")
     parser.add_argument("--csv", default="", help="Optional CSV output path")
-    parser.add_argument("--chart", default="", help="Optional bar chart PNG path (top 20)")
+    parser.add_argument("--no-chart", action="store_true", help="Skip the interactive chart")
     args = parser.parse_args()
 
     df = fetch_top(args.n)
@@ -121,8 +128,8 @@ def main() -> None:
         df.to_csv(args.csv, index=False)
         print(f"Saved CSV: {args.csv}")
 
-    if args.chart:
-        plot_top(df, args.chart)
+    if not args.no_chart:
+        plot_top(df)
 
 
 if __name__ == "__main__":
