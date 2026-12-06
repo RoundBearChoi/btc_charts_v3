@@ -7,7 +7,7 @@ Seed that with analyst_get_daily_data.py first.
 
 Open interest is fetched from Binance public futures (no API key) and cached at:
     src/cg_data/BTC_open_interest_binance.csv
-Binance only provides ~30 days of historical OI.
+Binance only provides ~30 days of historical OI (strict boundary).
 
 Three panels: BTC close + SMA50/SMA111, OI value (USD), OI z-score.
 """
@@ -36,7 +36,7 @@ from analyst_get_daily_data import daily_cache_path, load_daily
 
 # ====================== CONFIG ======================
 SYMBOL = "BTCUSDT"
-LOOKBACK_DAYS = 30          # Binance OI hist limit is ~30 days
+LOOKBACK_DAYS = 27          # Binance OI hist is strictly ~30 days; stay safely inside
 STALE_AFTER_HOURS = 6
 REQUEST_PAUSE_SEC = 0.2
 
@@ -105,6 +105,12 @@ def fetch_binance_oi(
 ) -> pd.DataFrame:
     start = _as_utc(start or lookback_start(days))
     end = datetime.now(timezone.utc)
+    # Stay safely inside Binance's ~30-day window
+    earliest_allowed = end - timedelta(days=29)
+    if start < earliest_allowed:
+        start = earliest_allowed
+        print(f"Clamped start time to {start.strftime('%Y-%m-%d %H:%M')} UTC (Binance 30-day limit)")
+
     current_start = int(start.timestamp() * 1000)
     end_ms = int(end.timestamp() * 1000)
     rows: list[dict] = []
@@ -124,6 +130,13 @@ def fetch_binance_oi(
                 print("Binance 429 \u2014 sleeping 2s")
                 time.sleep(2)
                 continue
+            if resp.status_code == 400:
+                # Likely outside the allowed window; try a shorter range once
+                print("Binance 400 (likely lookback too long); retrying with shorter window...")
+                shorter = end - timedelta(days=25)
+                current_start = int(shorter.timestamp() * 1000)
+                params["startTime"] = current_start
+                resp = requests.get(BINANCE_URL, params=params, timeout=20)
             resp.raise_for_status()
             batch = resp.json()
         except requests.exceptions.RequestException as exc:
@@ -239,7 +252,7 @@ def print_stats(df: pd.DataFrame) -> None:
     if df.empty:
         return
     print("=" * 55)
-    print("BTCUSDT Open Interest + Price Context (Last ~30 days)")
+    print("BTCUSDT Open Interest + Price Context (Last ~27 days)")
     print("=" * 55)
     print(f"Period:           {df['timestamp'].min().date()} \u2192 {df['timestamp'].max().date()}")
     print(f"# OI prints:      {len(df):,}")
@@ -293,7 +306,7 @@ def draw(block_window: bool = BLOCK_WINDOW) -> None:
     )
     ax1.set_ylabel("BTC Price (USD)")
     ax1.yaxis.set_major_formatter(ticker.FuncFormatter(lambda x, _p: f"${x:,.0f}"))
-    ax1.set_title("BTC Price + Open Interest (USD) | Last ~30 Days", fontsize=14, pad=12)
+    ax1.set_title("BTC Price + Open Interest (USD) | Last ~27 Days", fontsize=14, pad=12)
     ax1.legend(loc="upper left", fontsize=9, framealpha=0.92)
     if SHOW_GRID:
         ax1.grid(True, alpha=0.3)
