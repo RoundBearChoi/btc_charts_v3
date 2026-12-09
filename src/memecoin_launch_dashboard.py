@@ -12,6 +12,13 @@ https://memefees.com. DefiLlama figures stay under DefiLlama's terms.
 import argparse
 from datetime import datetime, timezone
 
+import matplotlib
+
+try:
+    matplotlib.use("TkAgg")
+except Exception:
+    pass
+
 import matplotlib.pyplot as plt
 import pandas as pd
 import requests
@@ -57,6 +64,11 @@ COLORS = {
 }
 
 
+def _backend_is_interactive() -> bool:
+    backend = matplotlib.get_backend().lower()
+    return backend not in {"agg", "svg", "pdf", "ps", "cairo", "template"}
+
+
 def fetch_rows(url: str):
     print(f"Fetching {url}")
     response = requests.get(url, timeout=90)
@@ -73,7 +85,7 @@ def name_pad(pad: str) -> str:
 
 
 class LaunchDashboard:
-    def __init__(self, days: int, outfile: str):
+    def __init__(self, days: int, outfile: str | None = None):
         self.days = days
         self.outfile = outfile
         self.fees = None
@@ -203,9 +215,18 @@ class LaunchDashboard:
             fontsize=8, color="#555555",
         )
         fig.tight_layout(rect=[0, 0.03, 1, 0.94])
-        fig.savefig(self.outfile, dpi=140, bbox_inches="tight", facecolor="white")
+
+        if not _backend_is_interactive():
+            out = self.outfile or "memecoin_launch_dashboard.png"
+            fig.savefig(out, dpi=140, bbox_inches="tight", facecolor="white")
+            print(f"Non-interactive backend — saved {out}")
+            plt.close(fig)
+            return
+
+        print(f"Using interactive backend: {matplotlib.get_backend()}")
+        print("Close the chart window to exit.")
+        plt.show(block=True)
         plt.close(fig)
-        print(f"Saved {self.outfile}")
 
     def run(self) -> None:
         self.fetch()
@@ -216,7 +237,7 @@ class LaunchDashboard:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--days", type=int, default=365, help="1..730")
-    parser.add_argument("--out", default="memecoin_launch_dashboard.png")
+    parser.add_argument("--out", default=None, help="Optional PNG path (only used if non-interactive)")
     args = parser.parse_args()
     LaunchDashboard(args.days, args.out).run()
     print(f"Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
