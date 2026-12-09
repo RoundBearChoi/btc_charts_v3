@@ -20,6 +20,7 @@ except Exception:
     pass
 
 import matplotlib.pyplot as plt
+from matplotlib.patches import Patch
 import pandas as pd
 import requests
 
@@ -193,7 +194,9 @@ class LaunchDashboard:
         axs[1, 0].set_title("Share of fees")
         axs[1, 0].set_ylabel("% of top pads")
         axs[1, 0].set_ylim(0, 100)
-        axs[1, 0].legend(order, fontsize=7, loc="upper left", ncol=2)
+        # Explicit handles so legend colors match the stacked areas
+        handles = [Patch(facecolor=c, edgecolor="none", alpha=0.9) for c in colors]
+        axs[1, 0].legend(handles, order, fontsize=7, loc="upper left", ncol=2)
         axs[1, 0].grid(True, alpha=0.3)
 
         for name in launch_order:
