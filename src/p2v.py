@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Bitcoin Price-to-Volatility (P2V) approximation.
+
+Reads the existing CoinGecko daily cache:
+    src/cg_data/BTC_data_daily.csv
+
+Does not download. Seed with analyst_get_daily_data.py first.
+
+This is a reconstruction based on Plan C's public descriptions
+(half-age average, distance from ATH, volatility-scaled, then
+percentile-ranked). The exact combination weights are not public,
+so the script is written to be easy to adjust.
+
+Outputs:
+- Price chart with half-age average
+- P2V percentile oscillator (0-100)
+- Snapshot of the latest reading
+"""
+
+from __future__ import annotations
+
+import matplotlib
+
+try:
+    matplotlib.use("TkAgg")
+except Exception:
+    pass
+
+import matplotlib.dates as mdates
+import matplotlib.pyplot as plt
+import matplotlib.ticker as ticker
+import numpy as np
+import pandas as pd
+
+from analyst_get_daily_data import load_daily
+
+# ====================== CONFIG ======================
+DAYS_BACK = None          # None = full history, or e.g. 360*5
+BLOCK_WINDOW = True
+SHOW_GRID = True
+FIGURE_SIZE = (14, 9)
+HEIGHT_RATIOS = (3, 1)
+
+# Volatility (exponentially weighted std of daily log returns)
+VOL_HALFLIFE_DAYS = 365 * 2   # ~2 years (Plan C's stated setting)
+VOL_MIN_PERIODS = 60
+
+# Half-age average starts after this many days of history
+MIN_HISTORY_DAYS = 365
+
+# Combination of the two stretch components
+# (distance_from_halfage / vol) and (distance_from_ath / vol)
+# Adjust these once the official formula is known.
+WEIGHT_HALFAGE = 0.6
+WEIGHT_ATH = 0.4
+
+# Plot colors
+PRICE_COLOR = "#1f77b4"
+HALFAGE_COLOR = "#ff7f0e"
+P2V_COLOR = "#d62728"
+# ====================================================
+
+
+def _backend_is_interactive() -> bool:
+    backend = matplotlib.get_backend().lower()
+    return backend not in {"agg", "svg", "pdf", "ps", "cairo", "template"}
+
+
+def format_price(value: float) -> str:
+    if pd.isna(value):
+        return "n/a"
+    abs_v = abs(value)
+    if abs_v >= 100:
+        return f"${value:,.0f}"
+    if abs_v >= 1:
+        return f"${value:,.2f}"
+    return f"${value:.4f}"
+
+
+def add_year_date_formatters(ax) -> None:
+    ax.xaxis.set_major_locator(mdates.YearLocator())
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
+    ax.xaxis.set_minor_locator(mdates.MonthLocator(bymonth=[1, 4, 7, 10]))
+    ax.xaxis.set_minor_formatter(mdates.DateFormatter("%b"))
+    ax.tick_params(axis="x", which="major", labelsize=9)
+    ax.tick_params(axis="x", which="minor", labelsize=7)
+
+
+def compute_p2v(df: pd.DataFrame) -> pd.DataFrame:
+    """Add P2V components to a daily close series."""
+    out = df.copy()
+    close = out["close"]
+
+    # Log returns for volatility
+    log_ret = np.log(close / close.shift(1))
+
+    # Exponentially weighted std of log returns (volatility)
+    vol = log_ret.ewm(
+        halflife=VOL_HALFLIFE_DAYS,
+        min_periods=VOL_MIN_PERIODS,
+        adjust=False,
+    ).std()
+    out["vol"] = vol
+
+    # Running age in days (from first valid close)
+    age_days = (out.index - out.index[0]).days
+    half_age = np.maximum(age_days // 2, MIN_HISTORY_DAYS)
+
+    # Half-age average (causal rolling mean)
+    halfage_avg = pd.Series(index=out.index, dtype="float64")
+    for i in range(len(out)):
+        window = int(half_age.iloc[i])
+        start = max(0, i - window + 1)
+        halfage_avg.iloc[i] = close.iloc[start:i + 1].mean()
+    out["halfage_avg"] = halfage_avg
+
+    # All-time high so far (causal)
+    out["ath"] = close.cummax()
+
+    # Distances
+    dist_halfage = (close / halfage_avg) - 1.0
+    dist_ath = (close / out["ath"]) - 1.0   # negative when below ATH
+
+    # Scale by volatility (avoid div-by-zero)
+    vol_safe = vol.replace(0, np.nan)
+    stretch_halfage = dist_halfage / vol_safe
+    stretch_ath = dist_ath / vol_safe
+
+    # Combined score
+    score = (
+        WEIGHT_HALFAGE * stretch_halfage
+        + WEIGHT_ATH * stretch_ath
+    )
+    out["p2v_score"] = score
+
+    # Percentile rank against all history up to this point
+    # (causal version — matches Plan C's live-style test)
+    percentile = pd.Series(index=out.index, dtype="float64")
+    for i in range(len(out)):
+        past = score.iloc[:i + 1].dropna()
+        if len(past) < 2:
+            percentile.iloc[i] = np.nan
+            continue
+        current = score.iloc[i]
+        if pd.isna(current):
+            percentile.iloc[i] = np.nan
+            continue
+        # Percentile of current value within past scores
+        percentile.iloc[i] = (past < current).mean() * 100.0
+    out["p2v_percentile"] = percentile
+
+    return out
+
+
+def print_snapshot(df: pd.DataFrame) -> None:
+    last = df.iloc[-1]
+    print("=" * 64)
+    print("Bitcoin P2V snapshot")
+    print("=" * 64)
+    print(f"Date:               {df.index[-1].date()}")
+    print(f"Close:              {format_price(last['close'])}")
+    print(f"Half-age average:   {format_price(last['halfage_avg'])}")
+    print(f"ATH so far:         {format_price(last['ath'])}")
+    print(f"Vol (EW std):       {last['vol']:.4f}" if pd.notna(last["vol"]) else "Vol: n/a")
+    print(f"P2V percentile:     {last['p2v_percentile']:.2f}" if pd.notna(last["p2v_percentile"]) else "P2V: n/a")
+    print(f"Rows:               {len(df)}")
+    print("=" * 64)
+    print()
+
+
+def draw(block_window: bool = BLOCK_WINDOW) -> None:
+    raw = load_daily("BTC")
+    if raw.empty or "close" not in raw.columns:
+        raise FileNotFoundError(
+            "No BTC daily cache. Run analyst_get_daily_data.py first."
+        )
+
+    df = raw.sort_index()
+    df = df[df["close"].notna()].copy()
+    print(
+        f"Using cached BTC daily: {df.index.min().date()} → "
+        f"{df.index.max().date()} ({len(df)} rows)"
+    )
+
+    df = compute_p2v(df)
+
+    if DAYS_BACK is not None:
+        df = df.iloc[-DAYS_BACK:]
+
+    print_snapshot(df)
+
+    fig, (ax1, ax2) = plt.subplots(
+        2, 1,
+        figsize=FIGURE_SIZE,
+        gridspec_kw={"height_ratios": list(HEIGHT_RATIOS)},
+        sharex=True,
+    )
+    plt.style.use("fast")
+
+    # Price + half-age average
+    ax1.plot(df.index, df["close"], label="BTC Close", color=PRICE_COLOR, linewidth=1.1)
+    ax1.plot(
+        df.index, df["halfage_avg"],
+        label="Half-age average",
+        color=HALFAGE_COLOR, linewidth=1.4, linestyle="--",
+    )
+    ax1.set_title("Bitcoin Price + Half-Age Average", fontsize=14, pad=12)
+    ax1.set_ylabel("Price (USD)")
+    ax1.legend(loc="upper left", fontsize=9)
+    ax1.yaxis.set_major_formatter(ticker.FuncFormatter(lambda x, _p: format_price(x)))
+    if SHOW_GRID:
+        ax1.grid(True, alpha=0.5, linestyle=":")
+
+    # P2V percentile
+    ax2.plot(df.index, df["p2v_percentile"], label="P2V percentile", color=P2V_COLOR, linewidth=1.4)
+    ax2.axhline(99, color="red", linestyle="--", alpha=0.6, label="99 (cycle tops)")
+    ax2.axhline(1, color="green", linestyle="--", alpha=0.6, label="1 (cycle lows)")
+    ax2.set_ylabel("P2V percentile")
+    ax2.set_ylim(-2, 102)
+    ax2.set_xlabel("Date")
+    ax2.legend(loc="upper left", fontsize=8)
+    if SHOW_GRID:
+        ax2.grid(True, alpha=0.5, linestyle=":")
+
+    add_year_date_formatters(ax1)
+    add_year_date_formatters(ax2)
+    plt.setp(ax1.get_xticklabels(), visible=False)
+    ax1.tick_params(axis="x", labelbottom=False)
+    fig.tight_layout()
+
+    if not _backend_is_interactive():
+        plt.savefig("btc_p2v.png", dpi=150, bbox_inches="tight", facecolor="white")
+        print("Chart saved to: btc_p2v.png")
+        plt.close(fig)
+        return
+
+    print(f"Using interactive backend: {matplotlib.get_backend()}")
+    plt.show(block=block_window)
+    if block_window:
+        plt.close(fig)
+
+
+if __name__ == "__main__":
+    draw()
