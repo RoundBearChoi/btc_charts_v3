@@ -102,9 +102,10 @@ def compute_p2v(df: pd.DataFrame) -> pd.DataFrame:
     ).std()
     out["vol"] = vol
 
-    # Running age in days (from first valid close)
-    age_days = (out.index - out.index[0]).days
+    # Running age in days (from first valid close) — make a Series so we can .iloc it
+    age_days = pd.Series((out.index - out.index[0]).days, index=out.index)
     half_age = np.maximum(age_days // 2, MIN_HISTORY_DAYS)
+    half_age = pd.Series(half_age, index=out.index)
 
     # Half-age average (causal rolling mean)
     halfage_avg = pd.Series(index=out.index, dtype="float64")
