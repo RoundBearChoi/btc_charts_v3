@@ -14,6 +14,7 @@ so the script is written to be easy to adjust.
 Outputs:
 - Price chart with half-age average
 - P2V percentile oscillator (0-100) with blue-to-red gradient
+- Rolling z-score panel
 - Snapshot of the latest reading
 """
 
@@ -39,8 +40,8 @@ from analyst_get_daily_data import load_daily
 DAYS_BACK = None          # None = full history, or e.g. 360*5
 BLOCK_WINDOW = True
 SHOW_GRID = True
-FIGURE_SIZE = (14, 9)
-HEIGHT_RATIOS = (3, 1)
+FIGURE_SIZE = (14, 11)
+HEIGHT_RATIOS = (3, 1, 1)
 
 # Volatility (exponentially weighted std of daily log returns)
 VOL_HALFLIFE_DAYS = 365 * 2   # ~2 years (Plan C's stated setting)
@@ -55,9 +56,13 @@ MIN_HISTORY_DAYS = 365
 WEIGHT_HALFAGE = 0.6
 WEIGHT_ATH = 0.4
 
+# Z-score
+ZSCORE_WINDOW = 360
+
 # Plot colors
 PRICE_COLOR = "#1f77b4"
 HALFAGE_COLOR = "#ff7f0e"
+ZSCORE_COLOR = "#d62728"
 
 # Blue (lows) → green → yellow → orange → red (highs)
 P2V_CMAP = LinearSegmentedColormap.from_list(
@@ -126,6 +131,15 @@ def plot_p2v_gradient(ax, x, y, cmap=P2V_CMAP, ymin: float = 0.0) -> None:
     ax.plot(x, y, color="black", linewidth=0.4, alpha=0.7, zorder=2)
 
 
+def add_zscore(df: pd.DataFrame, window: int = ZSCORE_WINDOW) -> pd.DataFrame:
+    """Rolling z-score of close."""
+    min_periods = max(30, window // 2)
+    mean = df["close"].rolling(window=window, min_periods=min_periods).mean()
+    std = df["close"].rolling(window=window, min_periods=min_periods).std().replace(0, np.nan)
+    df["zscore"] = (df["close"] - mean) / std
+    return df
+
+
 def compute_p2v(df: pd.DataFrame) -> pd.DataFrame:
     """Add P2V components to a daily close series."""
     out = df.copy()
@@ -190,6 +204,9 @@ def compute_p2v(df: pd.DataFrame) -> pd.DataFrame:
         percentile.iloc[i] = (past < current).mean() * 100.0
     out["p2v_percentile"] = percentile
 
+    # Z-score
+    out = add_zscore(out)
+
     return out
 
 
@@ -204,6 +221,8 @@ def print_snapshot(df: pd.DataFrame) -> None:
     print(f"ATH so far:         {format_price(last['ath'])}")
     print(f"Vol (EW std):       {last['vol']:.4f}" if pd.notna(last["vol"]) else "Vol: n/a")
     print(f"P2V percentile:     {last['p2v_percentile']:.2f}" if pd.notna(last["p2v_percentile"]) else "P2V: n/a")
+    z = last.get("zscore")
+    print(f"Z-Score ({ZSCORE_WINDOW}d):   {z:.2f}" if pd.notna(z) else f"Z-Score ({ZSCORE_WINDOW}d): n/a")
     print(f"Rows:               {len(df)}")
     print("=" * 64)
     print()
@@ -230,8 +249,8 @@ def draw(block_window: bool = BLOCK_WINDOW) -> None:
 
     print_snapshot(df)
 
-    fig, (ax1, ax2) = plt.subplots(
-        2, 1,
+    fig, (ax1, ax2, ax3) = plt.subplots(
+        3, 1,
         figsize=FIGURE_SIZE,
         gridspec_kw={"height_ratios": list(HEIGHT_RATIOS)},
         sharex=True,
@@ -258,14 +277,33 @@ def draw(block_window: bool = BLOCK_WINDOW) -> None:
     ax2.axhline(1, color="#1e6bb8", linestyle="--", alpha=0.55, linewidth=0.8, zorder=3)
     ax2.set_ylabel("P2V percentile")
     ax2.set_ylim(-2, 102)
-    ax2.set_xlabel("Date")
     if SHOW_GRID:
         ax2.grid(True, alpha=0.35, linestyle=":", zorder=0)
 
+    # Z-score panel
+    ax3.plot(
+        df.index, df["zscore"],
+        color=ZSCORE_COLOR, linewidth=1.3,
+        label=f"Z-Score ({ZSCORE_WINDOW}d)",
+    )
+    ax3.axhline(0, color="black", linewidth=0.8, alpha=0.7)
+    ax3.axhline(2, color="red", linestyle="--", alpha=0.6, label="+2σ")
+    ax3.axhline(-2, color="green", linestyle="--", alpha=0.6, label="-2σ")
+    ax3.axhline(3, color="darkred", linestyle=":", alpha=0.5)
+    ax3.axhline(-3, color="darkgreen", linestyle=":", alpha=0.5)
+    ax3.set_ylabel("Z-Score")
+    ax3.set_xlabel("Date")
+    ax3.legend(loc="upper left", fontsize=8)
+    if SHOW_GRID:
+        ax3.grid(True, alpha=0.35, linestyle=":")
+
     add_year_date_formatters(ax1)
     add_year_date_formatters(ax2)
+    add_year_date_formatters(ax3)
     plt.setp(ax1.get_xticklabels(), visible=False)
+    plt.setp(ax2.get_xticklabels(), visible=False)
     ax1.tick_params(axis="x", labelbottom=False)
+    ax2.tick_params(axis="x", labelbottom=False)
     fig.tight_layout()
 
     if not _backend_is_interactive():
