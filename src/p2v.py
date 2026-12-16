@@ -13,7 +13,7 @@ so the script is written to be easy to adjust.
 
 Outputs:
 - Price chart with half-age average
-- P2V percentile oscillator (0-100)
+- P2V percentile oscillator (0-100) with blue-to-red gradient
 - Snapshot of the latest reading
 """
 
@@ -31,6 +31,7 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 import numpy as np
 import pandas as pd
+from matplotlib.colors import LinearSegmentedColormap
 
 from analyst_get_daily_data import load_daily
 
@@ -57,7 +58,21 @@ WEIGHT_ATH = 0.4
 # Plot colors
 PRICE_COLOR = "#1f77b4"
 HALFAGE_COLOR = "#ff7f0e"
-P2V_COLOR = "#d62728"
+
+# Blue (lows) → green → yellow → orange → red (highs)
+P2V_CMAP = LinearSegmentedColormap.from_list(
+    "p2v",
+    [
+        "#0a2a6b",   # deep blue
+        "#1e6bb8",   # blue
+        "#2ca02c",   # green
+        "#ffd700",   # yellow
+        "#ff7f0e",   # orange
+        "#d62728",   # red
+        "#8b0000",   # dark red
+    ],
+    N=256,
+)
 # ====================================================
 
 
@@ -84,6 +99,31 @@ def add_year_date_formatters(ax) -> None:
     ax.xaxis.set_minor_formatter(mdates.DateFormatter("%b"))
     ax.tick_params(axis="x", which="major", labelsize=9)
     ax.tick_params(axis="x", which="minor", labelsize=7)
+
+
+def plot_p2v_gradient(ax, x, y, cmap=P2V_CMAP, ymin: float = 0.0) -> None:
+    """Filled area colored by percentile value (blue low → red high)."""
+    x = np.asarray(x)
+    y = np.asarray(y, dtype=float)
+    norm = plt.Normalize(0, 100)
+
+    # Thin vertical strips so the color tracks the value
+    for i in range(len(y) - 1):
+        if np.isnan(y[i]) or np.isnan(y[i + 1]):
+            continue
+        color = cmap(norm(y[i]))
+        ax.fill_between(
+            [x[i], x[i + 1]],
+            [y[i], y[i + 1]],
+            ymin,
+            color=color,
+            linewidth=0,
+            alpha=0.92,
+            zorder=1,
+        )
+
+    # Thin edge line for definition
+    ax.plot(x, y, color="black", linewidth=0.4, alpha=0.7, zorder=2)
 
 
 def compute_p2v(df: pd.DataFrame) -> pd.DataFrame:
@@ -212,16 +252,15 @@ def draw(block_window: bool = BLOCK_WINDOW) -> None:
     if SHOW_GRID:
         ax1.grid(True, alpha=0.5, linestyle=":")
 
-    # P2V percentile
-    ax2.plot(df.index, df["p2v_percentile"], label="P2V percentile", color=P2V_COLOR, linewidth=1.4)
-    ax2.axhline(99, color="red", linestyle="--", alpha=0.6, label="99 (cycle tops)")
-    ax2.axhline(1, color="green", linestyle="--", alpha=0.6, label="1 (cycle lows)")
+    # P2V percentile with gradient fill (blue low → red high)
+    plot_p2v_gradient(ax2, df.index, df["p2v_percentile"], cmap=P2V_CMAP, ymin=0)
+    ax2.axhline(99, color="red", linestyle="--", alpha=0.55, linewidth=0.8, zorder=3)
+    ax2.axhline(1, color="#1e6bb8", linestyle="--", alpha=0.55, linewidth=0.8, zorder=3)
     ax2.set_ylabel("P2V percentile")
     ax2.set_ylim(-2, 102)
     ax2.set_xlabel("Date")
-    ax2.legend(loc="upper left", fontsize=8)
     if SHOW_GRID:
-        ax2.grid(True, alpha=0.5, linestyle=":")
+        ax2.grid(True, alpha=0.35, linestyle=":", zorder=0)
 
     add_year_date_formatters(ax1)
     add_year_date_formatters(ax2)
