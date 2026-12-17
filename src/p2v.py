@@ -6,10 +6,16 @@ Reads the existing CoinGecko daily cache:
 
 Does not download. Seed with analyst_get_daily_data.py first.
 
-This is a reconstruction based on Plan C's public descriptions
-(half-age average, distance from ATH, volatility-scaled, then
-percentile-ranked). The exact combination weights are not public,
-so the script is written to be easy to adjust.
+Updated to Plan C's improved formula (Dec 2026):
+    V = [ m × ln(P / A) + ln(P / ATH) ] / σ
+
+Where:
+- A  = half-age average (causal)
+- ATH = all-time high so far (causal)
+- σ  = volatility (EW std of daily log returns, ~2y half-life)
+- m  = weight on the half-age log-distance term
+
+Then percentile-ranked (causal) against all history up to that point.
 
 Outputs:
 - Price chart with half-age average
@@ -50,11 +56,9 @@ VOL_MIN_PERIODS = 60
 # Half-age average starts after this many days of history
 MIN_HISTORY_DAYS = 365
 
-# Combination of the two stretch components
-# (distance_from_halfage / vol) and (distance_from_ath / vol)
-# Adjust these once the official formula is known.
-WEIGHT_HALFAGE = 0.6
-WEIGHT_ATH = 0.4
+# Weight on the half-age log-distance term (m in Plan C's formula)
+# Adjust this once more precise guidance is available.
+M_HALFAGE = 1.0
 
 # Z-score
 ZSCORE_WINDOW = 360
@@ -141,14 +145,18 @@ def add_zscore(df: pd.DataFrame, window: int = ZSCORE_WINDOW) -> pd.DataFrame:
 
 
 def compute_p2v(df: pd.DataFrame) -> pd.DataFrame:
-    """Add P2V components to a daily close series."""
+    """Add P2V components to a daily close series.
+
+    Implements Plan C's updated formula:
+        V = [ m × ln(P / A) + ln(P / ATH) ] / σ
+    """
     out = df.copy()
     close = out["close"]
 
     # Log returns for volatility
     log_ret = np.log(close / close.shift(1))
 
-    # Exponentially weighted std of log returns (volatility)
+    # Exponentially weighted std of log returns (volatility σ)
     vol = log_ret.ewm(
         halflife=VOL_HALFLIFE_DAYS,
         min_periods=VOL_MIN_PERIODS,
@@ -156,12 +164,12 @@ def compute_p2v(df: pd.DataFrame) -> pd.DataFrame:
     ).std()
     out["vol"] = vol
 
-    # Running age in days (from first valid close) — make a Series so we can .iloc it
+    # Running age in days (from first valid close)
     age_days = pd.Series((out.index - out.index[0]).days, index=out.index)
     half_age = np.maximum(age_days // 2, MIN_HISTORY_DAYS)
     half_age = pd.Series(half_age, index=out.index)
 
-    # Half-age average (causal rolling mean)
+    # Half-age average (causal rolling mean) — A
     halfage_avg = pd.Series(index=out.index, dtype="float64")
     for i in range(len(out)):
         window = int(half_age.iloc[i])
@@ -169,23 +177,21 @@ def compute_p2v(df: pd.DataFrame) -> pd.DataFrame:
         halfage_avg.iloc[i] = close.iloc[start:i + 1].mean()
     out["halfage_avg"] = halfage_avg
 
-    # All-time high so far (causal)
+    # All-time high so far (causal) — ATH
     out["ath"] = close.cummax()
 
-    # Distances
-    dist_halfage = (close / halfage_avg) - 1.0
-    dist_ath = (close / out["ath"]) - 1.0   # negative when below ATH
+    # Log distances
+    # ln(P / A) and ln(P / ATH); protect against non-positive values
+    with np.errstate(divide="ignore", invalid="ignore"):
+        log_halfage = np.log(close / halfage_avg)
+        log_ath = np.log(close / out["ath"])
 
-    # Scale by volatility (avoid div-by-zero)
+    log_halfage = pd.Series(log_halfage, index=out.index).replace([np.inf, -np.inf], np.nan)
+    log_ath = pd.Series(log_ath, index=out.index).replace([np.inf, -np.inf], np.nan)
+
+    # Scale the weighted sum by volatility
     vol_safe = vol.replace(0, np.nan)
-    stretch_halfage = dist_halfage / vol_safe
-    stretch_ath = dist_ath / vol_safe
-
-    # Combined score
-    score = (
-        WEIGHT_HALFAGE * stretch_halfage
-        + WEIGHT_ATH * stretch_ath
-    )
+    score = (M_HALFAGE * log_halfage + log_ath) / vol_safe
     out["p2v_score"] = score
 
     # Percentile rank against all history up to this point
@@ -213,7 +219,7 @@ def compute_p2v(df: pd.DataFrame) -> pd.DataFrame:
 def print_snapshot(df: pd.DataFrame) -> None:
     last = df.iloc[-1]
     print("=" * 64)
-    print("Bitcoin P2V snapshot")
+    print("Bitcoin P2V snapshot (log formula)")
     print("=" * 64)
     print(f"Date:               {df.index[-1].date()}")
     print(f"Close:              {format_price(last['close'])}")
