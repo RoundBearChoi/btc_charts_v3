@@ -28,7 +28,7 @@ import matplotlib.ticker as mticker
 import pandas as pd
 
 from analyst_get_daily_data import daily_cache_path, load_daily
-from cm_get_realized_cap import load_realized_cap
+from get_realized_cap import load_realized_cap
 
 # --- config ---
 SUPPLY = 21_000_000
