@@ -14,7 +14,7 @@ This is equivalent to a 0.85-scaled Realized Price. It tracks the network's
 aggregate cost basis and is still useful as a structural floor reference.
 
 Requires:
-- Realized Cap cache from src/cm_get_realized_cap.py
+- Realized Cap cache from src/get_realized_cap.py
 - BTC daily price cache from analyst_get_daily_data.py or demo_get_daily_data.py
 """
 
@@ -54,7 +54,7 @@ def compute_erfm(rcap: pd.DataFrame) -> pd.DataFrame:
     """Simplified ERFM from Realized Cap only."""
     out = rcap.copy()
     if "realized_cap" not in out.columns:
-        raise ValueError("realized_cap column missing — run cm_get_realized_cap.py first")
+        raise ValueError("realized_cap column missing — run get_realized_cap.py first")
     out["erfm"] = (out["realized_cap"] / SUPPLY) * (1 - SIGMA)
     out["erfm"] = out["erfm"].clip(lower=0)
     return out
@@ -83,7 +83,7 @@ def get_erfm(force_refresh: bool = True) -> pd.DataFrame:
     rcap = _naive_day_index(load_realized_cap())
     if rcap.empty:
         raise SystemExit(
-            "No realized cap cache. Run src/cm_get_realized_cap.py first."
+            "No realized cap cache. Run src/get_realized_cap.py first."
         )
 
     erfm_df = compute_erfm(rcap)
