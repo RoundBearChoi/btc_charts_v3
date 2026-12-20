@@ -2,7 +2,7 @@
 """BTC Realized Cap vs Price chart.
 
 Realized cap (top) and price (bottom).
-Uses local cache produced by src/cm_get_realized_cap.py
+Uses local cache produced by src/get_realized_cap.py
 (stored in src/cm_data/BTC_realized_cap_daily.csv)
 and daily price cache from CoinGecko (src/cg_data/).
 
@@ -17,7 +17,7 @@ import matplotlib.ticker as mticker
 import pandas as pd
 
 from analyst_get_daily_data import daily_cache_path, load_daily
-from cm_get_realized_cap import load_realized_cap
+from get_realized_cap import load_realized_cap
 
 # --- config ---
 DAYS_BACK = 8 * 360          # lookback window in days; None = full history
@@ -86,7 +86,7 @@ def main() -> None:
     rcap = _naive_day_index(load_realized_cap())
     if rcap.empty:
         raise SystemExit(
-            "No realized cap cache. Run src/cm_get_realized_cap.py first."
+            "No realized cap cache. Run src/get_realized_cap.py first."
         )
 
     price = load_price()
